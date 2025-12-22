@@ -8,11 +8,12 @@ sys.path.append('src')
 
 from data_processing import process_data
 
+# Update the main() function in run_data_processing.py
 def main():
-    """Run the data processing pipeline on actual data"""
+    """Main function to run the data processing pipeline"""
     
     print("=" * 60)
-    print("CREDIT RISK DATA PROCESSING - TASK 3")
+    print("CREDIT RISK DATA PROCESSING - TASK 3 (FIXED VERSION)")
     print("=" * 60)
     
     # Define paths
@@ -23,17 +24,20 @@ def main():
     if not os.path.exists(raw_data_path):
         print(f"❌ ERROR: Data not found at {raw_data_path}")
         print("Please ensure data.csv is in data/raw/")
-        print("\nCurrent directory contents:")
-        print(os.listdir('.'))
-        if os.path.exists('data'):
-            print("\ndata/ directory contents:")
-            print(os.listdir('data'))
-            if os.path.exists('data/raw'):
-                print("\ndata/raw/ directory contents:")
-                print(os.listdir('data/raw'))
         return
     
     print(f"📂 Found data at {raw_data_path}")
+    
+    # Load a small sample first to check data
+    print("\n🔍 Checking data sample...")
+    try:
+        sample = pd.read_csv(raw_data_path, nrows=5)
+        print(f"Sample loaded. Columns: {list(sample.columns)}")
+        if 'TransactionStartTime' in sample.columns:
+            print(f"TransactionStartTime sample: {sample['TransactionStartTime'].head().tolist()}")
+    except Exception as e:
+        print(f"❌ Error loading sample: {e}")
+        return
     
     # Run the pipeline
     try:
@@ -49,36 +53,31 @@ def main():
         print(f"   Rows (customers): {features.shape[0]}")
         print(f"   Columns (features): {features.shape[1]}")
         
-        print(f"\n🔍 First 5 features:")
+        print(f"\n🔍 First 5 feature names:")
         for i, col in enumerate(features.columns[:5]):
             print(f"   {i+1}. {col}")
         
-        print(f"\n💰 Feature statistics:")
-        # Check a few key features
-        if 'num__transaction_count' in features.columns:
-            print(f"   Avg transactions per customer: {features['num__transaction_count'].mean():.1f}")
-        
-        if 'num__total_amount' in features.columns:
-            print(f"   Avg total amount: ${features['num__total_amount'].mean():,.2f}")
-        
-        if 'cat__is_negative_1' in features.columns:
-            # This is the one-hot encoded version of is_negative=1
-            neg_customers = features['cat__is_negative_1'].sum()
-            print(f"   Customers with negative transactions: {neg_customers} ({neg_customers/len(features)*100:.1f}%)")
-        
         print(f"\n💾 Features saved to: {output_path}")
         
-        # Save the pipeline for later use (Task 5)
+        # Save the pipeline
         import joblib
         pipeline_path = "models/data_pipeline.joblib"
         joblib.dump(pipeline, pipeline_path)
         print(f"   Pipeline saved to: {pipeline_path}")
         
-        print("\n✅ TASK 3 COMPLETE: Feature engineering pipeline built and tested!")
-        print("   Next: Task 4 - Create proxy target variable")
+        print("\n✅ TASK 3 COMPLETE!")
         
     except Exception as e:
         print(f"\n❌ ERROR during processing: {e}")
+        print("\nDebug info:")
+        print(f"Error type: {type(e).__name__}")
+        
+        # Try to provide more specific help
+        if "tz-naive" in str(e) or "tz-aware" in str(e):
+            print("\n💡 TIMEZONE FIX NEEDED:")
+            print("Your data has timezone info. Let's check the actual format...")
+            print("Try running: python -c \"import pandas as pd; df=pd.read_csv('data/raw/data.csv', nrows=1); print(df['TransactionStartTime'].iloc[0])\"")
+        
         import traceback
         traceback.print_exc()
 

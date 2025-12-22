@@ -30,3 +30,17 @@ A proxy is a substitute measurement when we can't directly observe what we reall
 | **Predictive Power** | Moderate - May miss complex patterns | High - Can capture non-linear relationships |
 | **Implementation Speed** | Fast - Quick to train and deploy | Slower - Requires more computational resources |
 | **Our Recommendation** | **Start with Logistic Regression** for initial compliance, then test if added complexity from Gradient Boosting justifies regulatory hurdles |
+
+## EDA Key Findings
+
+1. **Financial Transaction Nature**: 39.92% negative amounts reveal this is payment/refund data, not retail shopping data
+2. **Fraud Concentration**: Large transactions (>$10,000) have 3.03% fraud rate vs 0.01% for small transactions
+3. **Customer Segmentation**: Created RFM profiles showing average customer has 26 transactions over $171K total spend
+4. **Risk Proxy Developed**: Multi-factor risk score using fraud history, transaction size, balance patterns, and inactivity
+5. **Data Quality**: No missing values, but discovered Amount/Value discrepancy requiring investigation
+
+## Business Implications
+
+- Large transactions require extra fraud scrutiny in credit decisions
+- Negative balances may indicate financial stress worthy of credit risk consideration
+- The 40% negative transaction rate suggests deeper financial behavior analysis is needed

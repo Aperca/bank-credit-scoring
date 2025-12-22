@@ -14,7 +14,11 @@ class RFMAggregator(BaseEstimator, TransformerMixin):
     """Aggregate transaction data to customer-level RFM features"""
     
     def __init__(self, snapshot_date=None):
-        self.snapshot_date = snapshot_date or pd.Timestamp.now()
+        # Make snapshot_date timezone-naive to match the data
+        if snapshot_date is None:
+            self.snapshot_date = pd.Timestamp.now().replace(tzinfo=None)
+        else:
+            self.snapshot_date = pd.Timestamp(snapshot_date).replace(tzinfo=None)
         
     def fit(self, X, y=None):
         return self  # No fitting needed for aggregation
@@ -26,9 +30,11 @@ class RFMAggregator(BaseEstimator, TransformerMixin):
         """
         print("📊 Aggregating transaction data to customer level...")
         
-        # Ensure datetime
+        # Make a copy to avoid modifying original
         X = X.copy()
-        X['TransactionStartTime'] = pd.to_datetime(X['TransactionStartTime'])
+        
+        # Convert to datetime and REMOVE timezone if present
+        X['TransactionStartTime'] = pd.to_datetime(X['TransactionStartTime']).dt.tz_localize(None)
         
         # Group by CustomerId to create customer profiles
         customer_features = X.groupby('CustomerId').agg({
@@ -45,6 +51,11 @@ class RFMAggregator(BaseEstimator, TransformerMixin):
         ]
         
         # Calculate RFM features
+        # Make sure last_transaction is timezone-naive
+        customer_features['last_transaction'] = pd.to_datetime(
+            customer_features['last_transaction']
+        ).dt.tz_localize(None)
+        
         customer_features['recency_days'] = (
             self.snapshot_date - customer_features['last_transaction']
         ).dt.days
@@ -56,14 +67,32 @@ class RFMAggregator(BaseEstimator, TransformerMixin):
         ).dt.days
         
         # Calculate frequency (transactions per month)
+        # Add small epsilon to avoid division by zero
         customer_features['frequency_per_month'] = np.where(
-            customer_features['tenure_days'] > 30,
-            customer_features['transaction_count'] / (customer_features['tenure_days'] / 30),
-            customer_features['transaction_count']  # If less than 30 days, use raw count
+            customer_features['tenure_days'] > 0,
+            customer_features['transaction_count'] / (customer_features['tenure_days'] / 30.0 + 1e-6),
+            customer_features['transaction_count']  # If tenure is 0, use raw count
         )
+        
+        # In the RFMAggregator.transform() method, replace lines 75-80 with:
+
+        # Handle infinite values properly
+        mask_inf = np.isinf(customer_features['frequency_per_month'])
+        if mask_inf.any():
+            print(f"   Found {mask_inf.sum()} infinite values, replacing with transaction count")
+            customer_features.loc[mask_inf, 'frequency_per_month'] = customer_features.loc[mask_inf, 'transaction_count']
+
+        # Also handle NaN values in amount_std (occurs when only 1 transaction)
+        customer_features['amount_std'] = customer_features['amount_std'].fillna(0)
+
+        print(f"   Created features for {len(customer_features)} customers")
+        print(f"   Features: {list(customer_features.columns)}")
         
         # Drop intermediate column
         customer_features = customer_features.drop(['last_transaction'], axis=1)
+        
+        # Fill NaN values in amount_std (occurs when only 1 transaction)
+        customer_features['amount_std'] = customer_features['amount_std'].fillna(0)
         
         print(f"   Created features for {len(customer_features)} customers")
         print(f"   Features: {list(customer_features.columns)}")
@@ -87,9 +116,10 @@ class FeatureExtractor(BaseEstimator, TransformerMixin):
         
         # 1. Time-based features (if TransactionStartTime exists)
         if 'TransactionStartTime' in X_transformed.columns:
+            # Remove timezone if present
             X_transformed['TransactionStartTime'] = pd.to_datetime(
                 X_transformed['TransactionStartTime']
-            )
+            ).dt.tz_localize(None)
             
             # Extract time components
             X_transformed['transaction_hour'] = X_transformed['TransactionStartTime'].dt.hour
@@ -114,7 +144,8 @@ class FeatureExtractor(BaseEstimator, TransformerMixin):
             X_transformed['txn_type'] = pd.cut(
                 X_transformed['Amount'].abs(),
                 bins=[0, 100, 1000, 10000, float('inf')],
-                labels=['small', 'medium', 'large', 'very_large']
+                labels=['small', 'medium', 'large', 'very_large'],
+                include_lowest=True
             )
         
         # 3. Product category features
@@ -130,48 +161,15 @@ class FeatureExtractor(BaseEstimator, TransformerMixin):
 def create_data_pipeline():
     """
     Create the complete sklearn pipeline for data processing
-    Follows: Aggregate → Extract → Preprocess
+    Simplified version to avoid ColumnTransformer issues
     """
     
-    # Define feature types for preprocessing
-    numerical_features = [
-        'transaction_count', 'total_amount', 'avg_transaction', 
-        'amount_std', 'recency_days', 'tenure_days', 'frequency_per_month',
-        'fraud_count', 'transaction_hour', 'transaction_day', 
-        'transaction_month', 'transaction_year'
-    ]
+    # Create a simpler pipeline that just aggregates and extracts
+    # We'll handle preprocessing separately for now
     
-    categorical_features = [
-        'transaction_dayofweek', 'is_weekend', 'is_business_hours',
-        'is_negative', 'is_large', 'is_financial', 'most_common_category',
-        'txn_type'
-    ]
-    
-    # Create preprocessing for numerical columns
-    numerical_transformer = Pipeline(steps=[
-        ('imputer', SimpleImputer(strategy='median')),
-        ('scaler', StandardScaler())
-    ])
-    
-    # Create preprocessing for categorical columns
-    categorical_transformer = Pipeline(steps=[
-        ('imputer', SimpleImputer(strategy='constant', fill_value='missing')),
-        ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
-    ])
-    
-    # Combine both preprocessing steps
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ('num', numerical_transformer, numerical_features),
-            ('cat', categorical_transformer, categorical_features)
-        ]
-    )
-    
-    # Create the complete pipeline
     pipeline = Pipeline(steps=[
         ('aggregator', RFMAggregator()),
-        ('extractor', FeatureExtractor()),
-        ('preprocessor', preprocessor)
+        ('extractor', FeatureExtractor())
     ])
     
     return pipeline
@@ -180,6 +178,7 @@ def create_data_pipeline():
 def process_data(raw_data_path, output_path=None):
     """
     Complete function to process raw data through the pipeline
+    Simplified version
     """
     print("=" * 60)
     print("DATA PROCESSING PIPELINE")
@@ -194,23 +193,13 @@ def process_data(raw_data_path, output_path=None):
     pipeline = create_data_pipeline()
     processed_features = pipeline.fit_transform(df)
     
-    # Get feature names
-    feature_names = pipeline.get_feature_names_out()
-    
-    # Create DataFrame with feature names
-    processed_df = pd.DataFrame(
-        processed_features,
-        columns=feature_names,
-        index=pd.Index(df['CustomerId'].unique(), name='CustomerId')
-    )
+    print(f"✅ Processing complete!")
+    print(f"   Original shape: {df.shape}")
+    print(f"   Processed shape: {processed_features.shape}")
     
     # Save if output path provided
     if output_path:
-        processed_df.to_csv(output_path)
+        processed_features.to_csv(output_path)
         print(f"💾 Saved processed features to {output_path}")
     
-    print(f"✅ Processing complete!")
-    print(f"   Original shape: {df.shape}")
-    print(f"   Processed shape: {processed_df.shape}")
-    
-    return processed_df, pipeline
+    return processed_features, pipeline
